@@ -113,6 +113,10 @@ class _NVML:
 
     _instance = None
     _lock = threading.Lock()
+    # Serializes every NVML call made after initialization with nvmlShutdown.
+    # Device metric samplers run in daemon threads, so the atexit shutdown can
+    # otherwise free NVML state under an in-flight call and crash the process.
+    _call_lock = threading.RLock()
 
     def __new__(cls):
         with cls._lock:
@@ -237,15 +241,15 @@ class _NVML:
             setattr(self, f"_{name}", fn)
 
     def _init(self):
-        return self._call(["nvmlInit_v2", "nvmlInit"])
+        return self._invoke(["nvmlInit_v2", "nvmlInit"])
 
     def _shutdown(self):
-        with self._lock:
+        with self._lock, self._call_lock:
             if not self._available or self._lib is None:
                 return
             self._available = False
             try:
-                self._check(self._call(["nvmlShutdown"]))
+                self._check(self._invoke(["nvmlShutdown"]))
             except (OSError, RuntimeError, AttributeError) as exc:
                 logger.debug("NVML shutdown failed: %s", exc)
 
@@ -263,6 +267,12 @@ class _NVML:
         raise RuntimeError(f"NVML error {code}: {msg}")
 
     def _call(self, names, *args):
+        with self._call_lock:
+            if not self._available:
+                raise RuntimeError("NVML is not available")
+            return self._invoke(names, *args)
+
+    def _invoke(self, names, *args):
         for name in names:
             fn = getattr(self, f"_{name}", None)
             if fn is not None:
