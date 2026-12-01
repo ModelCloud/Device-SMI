@@ -1,4 +1,5 @@
 import ctypes
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -401,3 +402,44 @@ def test_missing_or_erroring_shutdown_is_safe_and_idempotent(shutdown):
     nvml._shutdown()
 
     assert nvml.available is False
+
+
+def test_shutdown_waits_for_inflight_call_and_blocks_later_calls():
+    # Device metric samplers poll NVML from daemon threads; the atexit shutdown
+    # must not free NVML under an in-flight call or let a later call reach it.
+    events = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    def utilization(handle, util_ref):
+        events.append("utilization:start")
+        entered.set()
+        release.wait(timeout=5)
+        events.append("utilization:end")
+        return 0
+
+    def shutdown():
+        events.append("shutdown")
+        return 0
+
+    nvml = nvml_stub(nvmlShutdown=shutdown)
+    nvml._nvmlDeviceGetUtilizationRates = utilization
+
+    sampler = threading.Thread(target=nvml.utilization_gpu, args=(object(),))
+    sampler.start()
+    assert entered.wait(timeout=5)
+
+    closer = threading.Thread(target=nvml._shutdown)
+    closer.start()
+    closer.join(timeout=0.3)
+    assert "shutdown" not in events
+
+    release.set()
+    sampler.join(timeout=5)
+    closer.join(timeout=5)
+    assert not sampler.is_alive() and not closer.is_alive()
+    assert events == ["utilization:start", "utilization:end", "shutdown"]
+
+    with pytest.raises(RuntimeError, match="NVML is not available"):
+        nvml.utilization_gpu(object())
+    assert events == ["utilization:start", "utilization:end", "shutdown"]
