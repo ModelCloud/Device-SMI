@@ -174,7 +174,42 @@ class CPUDevice(BaseDevice):
                         idle_time = int(parts[4])
                         return total_time, idle_time
 
+    def _darwin_metrics(self):
+        """Metrics through Mach/sysctl instead of four subprocesses per call."""
+
+        from . import _darwin
+
+        total, idle = _darwin.cpu_ticks()
+        previous = getattr(self, "_previous_cpu_ticks", None)
+        self._previous_cpu_ticks = (total, idle)
+
+        # Hold the last reading when the counter has not moved yet: the kernel
+        # publishes ticks in bursts, so an empty window is not "0% busy".
+        utilization = getattr(self, "_previous_utilization", 0.0)
+        if previous is not None:
+            total_delta = total - previous[0]
+            idle_delta = idle - previous[1]
+            if total_delta > 0:
+                utilization = (1.0 - idle_delta / total_delta) * 100.0
+                utilization = min(100.0, max(0.0, utilization))
+        self._previous_utilization = utilization
+
+        return CPUMetrics(
+            memory_used=_darwin.memory_used(),
+            memory_process=_darwin.process_rss(),
+            utilization=utilization,
+        )
+
     def metrics(self):
+        if platform.system().lower() == "darwin":
+            # ``top -l 1`` twice plus ``vm_stat`` and ``ps`` cost ~180 ms per
+            # call, and the fast-metrics sampler calls this every 200 ms.
+            # Fall back to them only when the Mach calls are unavailable.
+            try:
+                return self._darwin_metrics()
+            except Exception:
+                pass
+
         if platform.system().lower() == "windows":
             if platform.system().lower() == "windows":
                 try:
@@ -202,7 +237,7 @@ class CPUDevice(BaseDevice):
                         memory_process=0,  # bytes
                         utilization=utilization,
                     )
-                except BaseException as e:
+                except BaseException:
                     command_result = _run(["powershell", "-NoLogo", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).LoadPercentage"]).strip()
                     try:
                         utilization = int(command_result)
@@ -238,7 +273,9 @@ class CPUDevice(BaseDevice):
             utilization = 0
         else:
             if platform.system().lower() == "darwin":
-                utilization = idle_time_2 - idle_time_1
+                # ``top`` already reports instantaneous percentages, so
+                # differencing two of them is meaningless. Use the latest one.
+                utilization = 100.0 - idle_time_2
             else:
                 utilization = (1 - (idle_diff / total_diff)) * 100
 

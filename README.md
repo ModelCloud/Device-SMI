@@ -13,6 +13,7 @@ Self-contained Python lib with zero-dependencies that give you a unified `device
 </p>
 
 ## News
+* 12/12/2026 [0.5.9](https://github.com/ModelCloud/Device-SMI/releases/tag/v0.5.9) macOS CPU metrics no longer shell out. `top -l 1` (twice), `vm_stat` and `ps` are replaced by `host_statistics`, `sysctlbyname` and `task_info`: ~180 ms -> ~150 us per sample, so the 200 ms `fast=True` sampler no longer dominates a long run. Also fixes macOS CPU utilization, which differenced two `top` percentages and always read ~0.
 * 10/01/2025 [0.5.0](https://github.com/ModelCloud/Device-SMI/releases/tag/v0.5.0) Fast (thread interval polled) `.metrics(fast=True)` for low-latency close-to-real-time device resource usage. 
 * 03/01/2025 [0.4.1](https://github.com/ModelCloud/Device-SMI/releases/tag/v0.4.1) Fix compat with AMD `ROCm` 6.3.2 and `MI300X`.
 * 02/26/2025 [0.4.0](https://github.com/ModelCloud/Device-SMI/releases/tag/v0.4.0) Added AMD GPU support. Validated with `amd-smi` on `7900XTX`. Use `PowerShell` for auto-device selection on `Windows` platform. 
